@@ -48,6 +48,10 @@
     <input id="cmd" placeholder="es. logcat -d -t 200" autocapitalize="off" autocomplete="off" spellcheck="false">
     <button id="run">Esegui</button>
   </div>
+  <div class="grid" style="margin-top:8px">
+    <button id="ping" class="alt">Prova minima (echo)</button>
+    <button id="trace" class="alt">Mostra registro</button>
+  </div>
 
   <div class="step">04 — Risultato</div>
   <div class="grid">
@@ -67,18 +71,23 @@
   const out = $('#out');
   const setOut = t => { out.textContent = t; ['#share', '#save', '#copy'].forEach(s => $(s).disabled = !t); };
 
+  const trace = []; const tr = m => { trace.push(new Date().toISOString().slice(11, 23) + ' ' + m); if (trace.length > 400) trace.shift(); if (!out.dataset.res) out.textContent = trace.join('\n'); };
   const T = '/data/local/tmp/j7o.txt', C = '/data/local/tmp/j7c.sh', CHUNK = 3000;
   const timeout = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('nessuna risposta in ' + ms / 1000 + ' s')), ms))]);
 
   // One short shell call; returns raw bytes. Outputs stay small (chunks), big single transfers stalled on the car.
   async function shBytes(command) {
+    tr('OPEN shell: ' + command.slice(0, 60));
     const s = await adb.shell(command), parts = [];
+    tr('  aperto (remote ' + s.remote_id + '), attendo dati');
     let r = await s.receive();
+    tr('  ricevuto ' + r.cmd + ' ' + (r.data ? r.data.byteLength : 0) + ' byte');
     while (r.cmd === 'WRTE') {
       if (r.data) parts.push(new Uint8Array(r.data.buffer.slice(r.data.byteOffset, r.data.byteOffset + r.data.byteLength)));
       await s.send('OKAY'); r = await s.receive();
+      tr('  ricevuto ' + r.cmd + ' ' + (r.data ? r.data.byteLength : 0) + ' byte');
     }
-    await s.close();
+    await s.close(); tr('  chiuso');
     const all = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let o = 0;
     parts.forEach(p => { all.set(p, o); o += p.length; });
     return all;
@@ -104,13 +113,13 @@
   async function run(command, name) {
     if (!adb) return st("Prima collega l'auto.");
     if (busy) return;
-    busy = true; lastName = name || 'comando'; st('Eseguo: ' + command.slice(0, 80) + '…');
+    delete out.dataset.res; busy = true; lastName = name || 'comando'; st('Eseguo: ' + command.slice(0, 80) + '…');
     const t0 = Date.now();
     try {
       const text = await runRemote(command);
-      setOut('$ ' + command + '\n' + text);
+      out.dataset.res = '1'; setOut('$ ' + command + '\n' + text);
       st(`Fatto in ${((Date.now() - t0) / 1000).toFixed(1)} s · ${text.split('\n').length} righe`);
-    } catch (e) { st('Errore: ' + (e && e.message || e) + ' · scollega il cavo, ricarica la pagina e ricollega.'); }
+    } catch (e) { tr('ERRORE: ' + (e && e.message || e)); delete out.dataset.res; out.textContent = trace.join('\n'); st('Errore: ' + (e && e.message || e) + ' · scollega il cavo, ricarica la pagina e ricollega.'); }
     busy = false;
   }
 
@@ -118,7 +127,8 @@
     try {
       if (!navigator.usb) throw new Error('WebUSB non supportato. Usa Chrome su Android.');
       st('Scegli DesaySV e consenti il debug USB sullo schermo dell\'auto…');
-      adb = await (await window.Adb.open('WebUSB')).connectAdb('host::');
+      tr('Apro USB…'); const tp = await window.Adb.open('WebUSB'); tr('USB aperto, CNXN…');
+      adb = await tp.connectAdb('host::'); tr('Collegato: ' + adb.banner + ' max_payload ' + adb.max_payload);
       $('#connect').disabled = true;
       st('Collegato: ' + (adb.banner || 'DesaySV'));
     } catch (e) { adb = null; st('Collegamento fallito: ' + (e && e.message || e) + ' · scollega, ricarica e riprova.'); }
@@ -149,6 +159,12 @@
   $('#copy').onclick = async () => {
     try { await navigator.clipboard.writeText(out.textContent); st('Copiato.'); } catch (e) { st('Copia non riuscita, usa Salva .txt.'); }
   };
+  $('#ping').onclick = async () => {
+    if (!adb) return st("Prima collega l'auto.");
+    out.dataset.res = ''; delete out.dataset.res; st('Prova minima…');
+    try { const t = await sh('echo ciao'); st('Risposta: ' + JSON.stringify(t)); } catch (e) { st('Prova minima fallita: ' + (e && e.message || e)); }
+  };
+  $('#trace').onclick = () => { delete out.dataset.res; setOut(trace.join('\n')); lastName = 'registro'; };
   $('#clear').onclick = () => setOut('');
 </script>
 </body>
