@@ -128,6 +128,8 @@
 		let m = new Adb.Message("CNXN", version_used, MAX_PAYLOAD, "" + banner + "\0");
 		return this.getDevice({ classCode: 255, subclassCode: 66, protocolCode: 1 })
 			.then(match => new Adb.WebUSB.Device(this, match))
+			// Wait for the USB reset to finish before the first transfer (else InvalidStateError).
+			.then(adb => adb.ready.then(() => adb))
 			.then(adb => m.send_receive(adb)
 				.then((function do_auth_response(response) {
 					if (response.cmd != "AUTH" || response.arg0 != AUTH_TOKEN)
@@ -180,7 +182,7 @@
 		this.ep_in = get_ep_num(match.alt.endpoints, "in");
 		this.ep_out = get_ep_num(match.alt.endpoints, "out");
 
-		this.transport.reset();
+		this.ready = transport.device.reset().catch(() => {});
 	}
 
 	Adb.WebUSB.Device.prototype.open = function(service) {
