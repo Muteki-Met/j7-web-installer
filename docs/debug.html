@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>J7 Debug</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+  :root { color-scheme:dark; --black:#090a0a; --ivory:#f1ece2; --muted:#aaa9a3; --red:#e14837; --line:rgba(241,236,226,.16) }
+  * { box-sizing:border-box }
+  body { margin:0; padding:20px 16px 40px; background:var(--black); color:var(--ivory); font:500 14px/1.5 "JetBrains Mono",monospace }
+  main { max-width:760px; margin:0 auto }
+  h1 { margin:0 0 4px; font-size:20px; letter-spacing:.08em }
+  p { margin:0 0 18px; color:var(--muted); font-size:12px }
+  .step { margin:22px 0 8px; color:var(--muted); font-size:11px; font-weight:700; letter-spacing:.14em; text-transform:uppercase }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:8px }
+  button, input { width:100%; min-height:48px; border-radius:0; font:inherit }
+  button { padding:10px 12px; border:1px solid var(--ivory); background:var(--ivory); color:var(--black); font-size:12px; font-weight:700; text-align:left; cursor:pointer }
+  button:active { background:var(--red); border-color:var(--red); color:var(--ivory) }
+  button:disabled { opacity:.35 }
+  button.alt { background:transparent; color:var(--ivory) }
+  input { padding:10px 12px; border:1px solid var(--line); background:#050606; color:var(--ivory); font-size:13px }
+  .row { display:grid; grid-template-columns:1fr 110px; gap:8px }
+  pre { min-height:160px; max-height:55vh; margin:12px 0 0; padding:12px; overflow:auto; white-space:pre-wrap; word-break:break-all; border:1px solid var(--line); background:#050606; font-size:11px }
+  #st { color:var(--muted); font-size:12px; margin-top:8px }
+</style>
+</head>
+<body>
+<main>
+  <h1>J7 · DEBUG</h1>
+  <p>Esegue comandi sull'auto via ADB e salva il risultato in un file da mandare.</p>
+
+  <div class="step">01 — Collega</div>
+  <button id="connect">Collega all'auto</button>
+
+  <div class="step">02 — Raccogli</div>
+  <div class="grid">
+    <button data-cmd="logcat -c; echo Log pulito. Ora fai la prova nell'app, poi tocca Log J7.">Pulisci log</button>
+    <button data-cmd="logcat -d -v time -t 6000 | grep -iE 'J7Bus|j7comando|VDLog|VDBinder|VDDispatch|CarInfo|obsolete|AndroidRuntime|chromium'" data-name="log-j7">Log J7</button>
+    <button data-cmd="cat $(ls -t /sdcard/Android/data/it.j7comando/files/diag-*.json | head -1)" data-name="diagnosi">Diagnosi JSON</button>
+    <button data-cmd="logcat -d -v time -t 8000" data-name="log-completo">Log completo</button>
+    <button data-cmd="getprop | grep -iE 'build|product|vehicle|desay|project'; echo; dumpsys package it.j7comando | grep -iE 'version|permission|granted' | head -60" data-name="sistema">Sistema e permessi</button>
+    <button data-cmd="dumpsys activity services | grep -iE 'ServiceRecord|desaysv' | head -120" data-name="servizi">Servizi DesaySV</button>
+  </div>
+
+  <div class="step">03 — Comando libero</div>
+  <div class="row">
+    <input id="cmd" placeholder="es. logcat -d -t 200" autocapitalize="off" autocomplete="off" spellcheck="false">
+    <button id="run">Esegui</button>
+  </div>
+
+  <div class="step">04 — Risultato</div>
+  <div class="grid">
+    <button id="share" class="alt" disabled>Condividi file</button>
+    <button id="save" class="alt" disabled>Salva .txt</button>
+    <button id="copy" class="alt" disabled>Copia</button>
+    <button id="clear" class="alt">Svuota</button>
+  </div>
+  <div id="st">Non collegato.</div>
+  <pre id="out"></pre>
+</main>
+<script src="./webadb.js?v=1.2.1"></script>
+<script>
+  const $ = s => document.querySelector(s);
+  let adb = null, busy = false, lastName = 'output';
+  const st = t => $('#st').textContent = t;
+  const out = $('#out');
+  const setOut = t => { out.textContent = t; ['#share', '#save', '#copy'].forEach(s => $(s).disabled = !t); };
+
+  async function sh(command) {
+    const s = await adb.shell(command), dec = new TextDecoder();
+    let text = '', r = await s.receive();
+    while (r.cmd === 'WRTE') { if (r.data) text += dec.decode(r.data, { stream: true }); await s.send('OKAY'); r = await s.receive(); }
+    await s.close();
+    return text;
+  }
+
+  async function run(command, name) {
+    if (!adb) return st('Prima collega l\'auto.');
+    if (busy) return;
+    busy = true; lastName = name || 'comando'; st('Eseguo: ' + command.slice(0, 80) + '…');
+    const t0 = Date.now();
+    try {
+      const text = await sh(command);
+      setOut('$ ' + command + '\n' + text);
+      st(`Fatto in ${((Date.now() - t0) / 1000).toFixed(1)} s · ${text.split('\n').length} righe`);
+    } catch (e) { st('Errore: ' + (e && e.message || e)); }
+    busy = false;
+  }
+
+  $('#connect').onclick = async () => {
+    try {
+      if (!navigator.usb) throw new Error('WebUSB non supportato. Usa Chrome su Android.');
+      st('Scegli DesaySV e consenti il debug USB sullo schermo dell\'auto…');
+      adb = await (await window.Adb.open('WebUSB')).connectAdb('host::');
+      $('#connect').disabled = true;
+      st('Collegato: ' + (adb.banner || 'DesaySV'));
+    } catch (e) { adb = null; st('Collegamento fallito: ' + (e && e.message || e) + ' · scollega, ricarica e riprova.'); }
+  };
+
+  document.querySelectorAll('[data-cmd]').forEach(b => b.onclick = () => run(b.dataset.cmd, b.dataset.name));
+  $('#run').onclick = () => { const c = $('#cmd').value.trim(); if (c) run(c, 'comando'); };
+  $('#cmd').onkeydown = e => { if (e.key === 'Enter') $('#run').click(); };
+
+  const file = () => {
+    const d = new Date(), p = n => String(n).padStart(2, '0');
+    const fn = `j7-${lastName}-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.txt`;
+    return new File([out.textContent], fn, { type: 'text/plain' });
+  };
+  $('#share').onclick = async () => {
+    const f = file();
+    try {
+      if (navigator.canShare && navigator.canShare({ files: [f] })) await navigator.share({ files: [f], title: f.name });
+      else $('#save').click();
+    } catch (e) { if (e.name !== 'AbortError') st('Condivisione non riuscita: ' + e.message); }
+  };
+  $('#save').onclick = () => {
+    const f = file(), a = document.createElement('a');
+    a.href = URL.createObjectURL(f); a.download = f.name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    st('Salvato in Download: ' + f.name);
+  };
+  $('#copy').onclick = async () => {
+    try { await navigator.clipboard.writeText(out.textContent); st('Copiato.'); } catch (e) { st('Copia non riuscita, usa Salva .txt.'); }
+  };
+  $('#clear').onclick = () => setOut('');
+</script>
+</body>
+</html>
