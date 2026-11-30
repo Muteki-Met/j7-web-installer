@@ -37,7 +37,7 @@
   <div class="grid">
     <button data-cmd="logcat -c; echo 'Log pulito. Ora fai la prova in J7 Comando, poi tocca Log J7.'">Pulisci log</button>
     <button data-cmd="logcat -d -v time -t 6000 | grep -iE 'J7Bus|j7comando|VDLog|VDBinder|VDDispatch|CarInfo|obsolete|AndroidRuntime|chromium'" data-name="log-j7">Log J7</button>
-    <button data-cmd="cat $(ls -t /sdcard/Android/data/it.j7comando/files/diag-*.json | head -1)" data-name="diagnosi">Diagnosi JSON</button>
+    <button data-cmd="D=/sdcard/Android/data/it.j7comando/files; ls -l $D; F=$(ls -t $D/diag-*.json 2>/dev/null | head -1); if [ -n &quot;$F&quot; ]; then cat &quot;$F&quot;; else echo &quot;Nessun file di diagnosi: apri J7 Comando, Impostazioni, App, Diagnosi auto, Esegui diagnosi.&quot;; fi" data-name="diagnosi">Diagnosi JSON</button>
     <button data-cmd="logcat -d -v time -t 8000" data-name="log-completo">Log completo</button>
     <button data-cmd="getprop | grep -iE 'build|product|vehicle|desay|project'; echo; dumpsys package it.j7comando | grep -iE 'version|permission|granted' | head -60" data-name="sistema">Sistema e permessi</button>
     <button data-cmd="dumpsys activity services | grep -iE 'ServiceRecord|desaysv' | head -120" data-name="servizi">Servizi DesaySV</button>
@@ -98,7 +98,7 @@
   // its output goes to a file on the car, then the file is read back in small pieces.
   async function runRemote(command) {
     const b64 = btoa(unescape(encodeURIComponent(command)));
-    const size = parseInt(await sh(`echo ${b64} | base64 -d > ${C} && sh ${C} > ${T} 2>&1; wc -c < ${T}`), 10);
+    const size = parseInt(await sh(`echo ${b64} | base64 -d > ${C} && sh ${C} < /dev/null > ${T} 2>&1; wc -c < ${T}`), 10);
     if (!(size >= 0)) throw new Error('il comando non è partito');
     const parts = [];
     for (let i = 0; i * CHUNK < size && i < 1000; i++) {
