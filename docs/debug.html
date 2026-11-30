@@ -35,7 +35,7 @@
 
   <div class="step">02 — Raccogli</div>
   <div class="grid">
-    <button data-cmd="logcat -c; echo Log pulito. Ora fai la prova nell'app, poi tocca Log J7.">Pulisci log</button>
+    <button data-cmd="logcat -c; echo 'Log pulito. Ora fai la prova in J7 Comando, poi tocca Log J7.'">Pulisci log</button>
     <button data-cmd="logcat -d -v time -t 6000 | grep -iE 'J7Bus|j7comando|VDLog|VDBinder|VDDispatch|CarInfo|obsolete|AndroidRuntime|chromium'" data-name="log-j7">Log J7</button>
     <button data-cmd="cat $(ls -t /sdcard/Android/data/it.j7comando/files/diag-*.json | head -1)" data-name="diagnosi">Diagnosi JSON</button>
     <button data-cmd="logcat -d -v time -t 8000" data-name="log-completo">Log completo</button>
@@ -67,24 +67,50 @@
   const out = $('#out');
   const setOut = t => { out.textContent = t; ['#share', '#save', '#copy'].forEach(s => $(s).disabled = !t); };
 
-  async function sh(command) {
-    const s = await adb.shell(command), dec = new TextDecoder();
-    let text = '', r = await s.receive();
-    while (r.cmd === 'WRTE') { if (r.data) text += dec.decode(r.data, { stream: true }); await s.send('OKAY'); r = await s.receive(); }
+  const T = '/data/local/tmp/j7o.txt', C = '/data/local/tmp/j7c.sh', CHUNK = 3000;
+  const timeout = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('nessuna risposta in ' + ms / 1000 + ' s')), ms))]);
+
+  // One short shell call; returns raw bytes. Outputs stay small (chunks), big single transfers stalled on the car.
+  async function shBytes(command) {
+    const s = await adb.shell(command), parts = [];
+    let r = await s.receive();
+    while (r.cmd === 'WRTE') {
+      if (r.data) parts.push(new Uint8Array(r.data.buffer.slice(r.data.byteOffset, r.data.byteOffset + r.data.byteLength)));
+      await s.send('OKAY'); r = await s.receive();
+    }
     await s.close();
-    return text;
+    const all = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let o = 0;
+    parts.forEach(p => { all.set(p, o); o += p.length; });
+    return all;
+  }
+  const sh = async c => new TextDecoder().decode(await timeout(shBytes(c), 20000));
+
+  // The command travels base64-encoded into a script (no shell quoting or filtering issues),
+  // its output goes to a file on the car, then the file is read back in small pieces.
+  async function runRemote(command) {
+    const b64 = btoa(unescape(encodeURIComponent(command)));
+    const size = parseInt(await sh(`echo ${b64} | base64 -d > ${C} && sh ${C} > ${T} 2>&1; wc -c < ${T}`), 10);
+    if (!(size >= 0)) throw new Error('il comando non è partito');
+    const parts = [];
+    for (let i = 0; i * CHUNK < size && i < 1000; i++) {
+      st(`Leggo ${Math.min(size, (i + 1) * CHUNK)} / ${size} byte…`);
+      parts.push(await timeout(shBytes(`dd if=${T} bs=${CHUNK} skip=${i} count=1 2>/dev/null`), 20000));
+    }
+    const all = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let o = 0;
+    parts.forEach(p => { all.set(p, o); o += p.length; });
+    return new TextDecoder().decode(all);
   }
 
   async function run(command, name) {
-    if (!adb) return st('Prima collega l\'auto.');
+    if (!adb) return st("Prima collega l'auto.");
     if (busy) return;
     busy = true; lastName = name || 'comando'; st('Eseguo: ' + command.slice(0, 80) + '…');
     const t0 = Date.now();
     try {
-      const text = await sh(command);
+      const text = await runRemote(command);
       setOut('$ ' + command + '\n' + text);
       st(`Fatto in ${((Date.now() - t0) / 1000).toFixed(1)} s · ${text.split('\n').length} righe`);
-    } catch (e) { st('Errore: ' + (e && e.message || e)); }
+    } catch (e) { st('Errore: ' + (e && e.message || e) + ' · scollega il cavo, ricarica la pagina e ricollega.'); }
     busy = false;
   }
 
